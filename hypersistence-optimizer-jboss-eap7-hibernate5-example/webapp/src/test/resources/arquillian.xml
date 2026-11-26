@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<arquillian xmlns="http://jboss.org/schema/arquillian"
+            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+            xsi:schemaLocation="http://jboss.org/schema/arquillian http://jboss.org/schema/arquillian/arquillian_1_0.xsd">
+
+    <!--
+        The container is selected by the arquillian.launch system property, which is set by the
+        arquillian-managed and arquillian-remote Maven profiles.
+    -->
+
+    <!-- Starts the JBoss server found in jboss.home on the jboss.java.home JDK (Java 8) -->
+    <container qualifier="managed" default="true">
+        <configuration>
+            <property name="jbossHome">${jboss.home}</property>
+            <property name="javaHome">${jboss.java.home}</property>
+            <property name="serverConfig">standalone-full.xml</property>
+            <property name="startupTimeoutInSeconds">300</property>
+            <property name="allowConnectingToRunningServer">false</property>
+            <!-- The JVM settings of the JBoss EAP 7.4 standalone.conf, which runs on Java 8 -->
+            <property name="javaVmArguments">
+                -Xms64m -Xmx1024m -XX:MetaspaceSize=96M -XX:MaxMetaspaceSize=512m
+                -Djava.net.preferIPv4Stack=true -Djava.awt.headless=true
+                ${jboss.debug.options}
+            </property>
+        </configuration>
+    </container>
+
+    <!-- Connects to a JBoss EAP 7.4 server that is already running -->
+    <container qualifier="remote">
+        <configuration>
+            <property name="managementAddress">127.0.0.1</property>
+            <property name="managementPort">9990</property>
+        </configuration>
+    </container>
+
+</arquillian>

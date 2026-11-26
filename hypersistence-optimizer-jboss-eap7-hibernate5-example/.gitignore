@@ -1,0 +1,24 @@
+# Compiled class file
+*.class
+
+# Log file
+*.log
+
+# Package Files
+*.jar
+*.war
+*.ear
+*.zip
+*.tar.gz
+
+# virtual machine crash logs
+hs_err_pid*
+replay_pid*
+
+# Build and IDE files
+target/
+.idea/
+*.iml
+
+# WildFly unpacked by start-server.bat
+server/

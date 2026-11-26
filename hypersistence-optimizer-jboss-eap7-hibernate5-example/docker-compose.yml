@@ -1,0 +1,38 @@
+# Infrastructure for the forum application and the Arquillian tests:
+#
+#   docker compose up -d --wait     start the two-node Infinispan cluster of the second-level cache
+#   docker compose down             stop it
+#
+# The forum database runs on the local PostgreSQL server (localhost:5432), whose max_prepared_transactions must be
+# greater than 0, since the XA DataSource uses prepared transactions (two-phase commit). Create it once with:
+#   psql -U postgres -c "create database forum"
+name: hypersistence-optimizer-jboss
+
+services:
+  infinispan1:
+    image: quay.io/infinispan/server:16.3.2
+    container_name: hypersistence-optimizer-jboss-infinispan1
+    command: ["-c", "infinispan-forum.xml", "-Dinfinispan.node.name=infinispan1"]
+    ports:
+      - "11222:11222"
+    volumes:
+      - ./docker/infinispan/infinispan-forum.xml:/opt/infinispan/server/conf/infinispan-forum.xml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/11222'"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  infinispan2:
+    image: quay.io/infinispan/server:16.3.2
+    container_name: hypersistence-optimizer-jboss-infinispan2
+    command: ["-c", "infinispan-forum.xml", "-Dinfinispan.node.name=infinispan2"]
+    ports:
+      - "11322:11222"
+    volumes:
+      - ./docker/infinispan/infinispan-forum.xml:/opt/infinispan/server/conf/infinispan-forum.xml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/11222'"]
+      interval: 2s
+      timeout: 5s
+      retries: 60

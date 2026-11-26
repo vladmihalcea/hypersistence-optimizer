@@ -1,0 +1,45 @@
+<infinispan
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="urn:infinispan:config:16.3 https://infinispan.org/schemas/infinispan-config-16.3.xsd
+                            urn:infinispan:server:16.3 https://infinispan.org/schemas/infinispan-server-16.3.xsd"
+      xmlns="urn:infinispan:config:16.3"
+      xmlns:server="urn:infinispan:server:16.3">
+
+   <!--
+      The forum cluster: the Infinispan nodes discover each other with the default TCP stack (MPING multicast
+      discovery), which works on the docker-compose network.
+   -->
+   <cache-container name="default" statistics="true">
+      <transport cluster="${infinispan.cluster.name:forum}" stack="${infinispan.cluster.stack:tcp}" node-name="${infinispan.node.name:}"/>
+
+      <!--
+         The Hibernate second-level cache region, shared by every application node and SessionFactory.
+         The Hot Rod client stores the Hibernate cache entries with the Java serialization marshaller, and every
+         entry is owned by both nodes, so the cache survives the loss of one node.
+      -->
+      <distributed-cache name="forum" owners="2" mode="SYNC" statistics="true">
+         <encoding media-type="application/x-java-serialized-object"/>
+         <expiration lifespan="600000"/>
+         <memory max-count="10000" when-full="REMOVE"/>
+      </distributed-cache>
+   </cache-container>
+
+   <server xmlns="urn:infinispan:server:16.3">
+      <interfaces>
+         <interface name="public">
+            <inet-address value="${infinispan.bind.address:127.0.0.1}"/>
+         </interface>
+      </interfaces>
+
+      <socket-bindings default-interface="public" port-offset="${infinispan.socket.binding.port-offset:0}">
+         <socket-binding name="default" port="${infinispan.bind.port:11222}"/>
+      </socket-bindings>
+
+      <!--
+         Development cluster: the Hot Rod and REST endpoints don't require authentication, so the Hot Rod client
+         bundled in the WAR never loads its SASL (WildFly Elytron 2.x) classes, which JBoss EAP 7.4 (Elytron 1.x)
+         would otherwise compete with. Configure a security realm and the client credentials in production.
+      -->
+      <endpoints socket-binding="default"/>
+   </server>
+</infinispan>

@@ -101,6 +101,7 @@ There are multiple modules in this repository:
 - `hypersistence-optimizer-spring-boot3-hibernate7-example`
 - `hypersistence-optimizer-glassfish-hibernate-example`
 - `hypersistence-optimizer-glassfish-hibernate4-example`
+- `hypersistence-optimizer-jboss-eap7-hibernate5-example`
 - `hypersistence-optimizer-quarkus-spring-example`
 - `hypersistence-optimizer-quarkus-example`
 - `hypersistence-optimizer-micronaut-example`
@@ -168,6 +169,14 @@ This module shows how you can use Hypersistence Optimizer with Java EE and Glass
 ### `hypersistence-optimizer-glassfish-hibernate4-example`
 
 This module shows how you can use Hypersistence Optimizer with Java EE, GlassFish, and Hibernate 4.
+
+### `hypersistence-optimizer-jboss-eap7-hibernate5-example`
+
+This module shows how you can use Hypersistence Optimizer on JBoss EAP 7.4 (Java EE 8, Java 8) with its own Hibernate 5.3, through
+the JPA subsystem, with EJBs, a local-tx and an XA PostgreSQL DataSource, JMS, an Infinispan second-level cache cluster, and a
+Hibernate monitor that links every SQL statement and Hypersistence Optimizer event to the transaction that caused it. The
+Arquillian tests need Docker, and run with `test-arquillian.bat` from the module folder. See the module
+[README](hypersistence-optimizer-jboss-eap7-hibernate5-example/README.md) for details.
 
 ### `hypersistence-optimizer-quarkus-spring-extension-example`
 

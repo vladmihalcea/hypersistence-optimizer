@@ -1,0 +1,28 @@
+# Removes everything configure-forum.cli added to the JBoss EAP 7.4 server.
+#
+#   %JBOSS_HOME%\bin\jboss-cli.bat --connect --file=remove-forum.cli
+
+undeploy forum.war
+
+batch
+
+/subsystem=logging/logger="Hypersistence Optimizer":remove
+/subsystem=logging/logger=com.vladmihalcea.jboss.hibernate:remove
+/subsystem=logging/periodic-rotating-file-handler=FORUM:remove
+/subsystem=logging/pattern-formatter=FORUM-PATTERN:remove
+/subsystem=ee:write-attribute(name=spec-descriptor-property-replacement, value=false)
+/system-property=forum.cache.enabled:remove
+/system-property=forum.infinispan.servers:remove
+/subsystem=messaging-activemq/server=default/jms-queue=PostReviewQueue:remove
+
+run-batch
+
+# Without the allow-resource-service-restart header, the DataSource services keep running until the server is
+# reloaded, and, since they depend on the JDBC driver, the driver undeployment below would be rolled back.
+/subsystem=datasources/xa-data-source=ForumXADS:remove{allow-resource-service-restart=true}
+/subsystem=datasources/data-source=ForumDS:remove{allow-resource-service-restart=true}
+
+# Undeploy the JDBC driver that was deployed by the configure script
+if (outcome == success) of /deployment=postgresql.jar:read-resource
+    undeploy postgresql.jar
+end-if

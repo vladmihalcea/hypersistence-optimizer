@@ -1,0 +1,47 @@
+# Configures a running JBoss EAP 7.4 server for the forum application. The server must run the full profile
+# (standalone.bat -c standalone-full.xml), which includes the messaging-activemq (JMS) subsystem:
+#
+#   1. deploys the PostgreSQL JDBC driver,
+#   2. creates the ForumDS local-tx DataSource (jta=false, for the Hibernate resource-local transactions) and the
+#      ForumXADS XA DataSource (for the JTA transactions that also enlist JMS),
+#   3. creates the PostReviewQueue JMS queue,
+#   4. defines the system properties of the Infinispan second-level cache cluster, and lets the server resolve them
+#      in META-INF/persistence.xml (the EE subsystem spec-descriptor-property-replacement attribute),
+#   5. adds the forum.log file handler whose pattern prints the workflowId, txId, and dbTxId MDC entries, and routes
+#      the application (including the datasource-proxy SQL log) and Hypersistence Optimizer log categories to it,
+#   6. deploys forum.war.
+#
+# The connection settings are expressions the server resolves, so they can be overridden with environment variables
+# of the JBoss process, and no password is stored in standalone.xml. The defaults are the local PostgreSQL server
+# (whose max_prepared_transactions must be greater than 0 for the XA DataSource) and the docker-compose.yml cluster:
+#   FORUM_DB_HOST=localhost FORUM_DB_PORT=5432 FORUM_DB_NAME=forum FORUM_DB_USER=postgres FORUM_DB_PASSWORD=admin
+#   FORUM_INFINISPAN_SERVERS=127.0.0.1:11222;127.0.0.1:11322 FORUM_CACHE_ENABLED=true
+#
+# Run it from the webapp/target/jboss folder, after building the project and starting docker-compose.yml:
+#
+#   cd webapp/target/jboss
+#   %JBOSS_HOME%\bin\jboss-cli.bat --connect --file=configure-forum.cli
+
+deploy postgresql.jar --force
+
+batch
+
+/subsystem=datasources/data-source=ForumDS:add(jndi-name=java:jboss/datasources/ForumDS, driver-name=postgresql.jar, connection-url="jdbc:postgresql://${env.FORUM_DB_HOST:localhost}:${env.FORUM_DB_PORT:5432}/${env.FORUM_DB_NAME:forum}", user-name="${env.FORUM_DB_USER:postgres}", password="${env.FORUM_DB_PASSWORD:admin}", jta=false, use-ccm=false, min-pool-size=1, max-pool-size=20, valid-connection-checker-class-name=org.jboss.jca.adapters.jdbc.extensions.postgres.PostgreSQLValidConnectionChecker, exception-sorter-class-name=org.jboss.jca.adapters.jdbc.extensions.postgres.PostgreSQLExceptionSorter)
+
+/subsystem=datasources/xa-data-source=ForumXADS:add(jndi-name=java:jboss/datasources/ForumXADS, driver-name=postgresql.jar, xa-datasource-class=org.postgresql.xa.PGXADataSource, user-name="${env.FORUM_DB_USER:postgres}", password="${env.FORUM_DB_PASSWORD:admin}", use-ccm=false, min-pool-size=1, max-pool-size=20, valid-connection-checker-class-name=org.jboss.jca.adapters.jdbc.extensions.postgres.PostgreSQLValidConnectionChecker, exception-sorter-class-name=org.jboss.jca.adapters.jdbc.extensions.postgres.PostgreSQLExceptionSorter)
+/subsystem=datasources/xa-data-source=ForumXADS/xa-datasource-properties=URL:add(value="jdbc:postgresql://${env.FORUM_DB_HOST:localhost}:${env.FORUM_DB_PORT:5432}/${env.FORUM_DB_NAME:forum}")
+
+/subsystem=messaging-activemq/server=default/jms-queue=PostReviewQueue:add(entries=["java:/jms/queue/PostReviewQueue"])
+
+/system-property=forum.infinispan.servers:add(value="${env.FORUM_INFINISPAN_SERVERS:127.0.0.1:11222;127.0.0.1:11322}")
+/system-property=forum.cache.enabled:add(value="${env.FORUM_CACHE_ENABLED:true}")
+/subsystem=ee:write-attribute(name=spec-descriptor-property-replacement, value=true)
+
+/subsystem=logging/pattern-formatter=FORUM-PATTERN:add(pattern="%d{yyyy-MM-dd HH:mm:ss,SSS} %-5p [%c{1}] (%t) [workflowId=%X{workflowId}] [txId=%X{txId}] [dbTxId=%X{dbTxId}] %s%e%n")
+/subsystem=logging/periodic-rotating-file-handler=FORUM:add(file={relative-to=jboss.server.log.dir, path=forum.log}, suffix=".yyyy-MM-dd", append=true, autoflush=true, named-formatter=FORUM-PATTERN)
+/subsystem=logging/logger=com.vladmihalcea.jboss.hibernate:add(level=DEBUG, handlers=[FORUM])
+/subsystem=logging/logger="Hypersistence Optimizer":add(level=INFO, handlers=[FORUM])
+
+run-batch
+
+deploy ../forum.war --force

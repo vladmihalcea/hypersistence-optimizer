@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    The two persistence units of the forum, deployed by the JPA subsystem of JBoss EAP 7.4 with its Hibernate ORM 5.3:
+
+    - forum-local: the ForumDS local-tx DataSource (jta=false) and Hibernate resource-local (JDBC) transactions, whose
+      boundaries the application sets (the ForumService and the local command workflows). It owns the schema.
+    - forum-xa: the ForumXADS XA DataSource, whose EntityManagers join the JTA transactions of the container
+      (EJB CMT, MDB deliveries), so the database changes and the JMS messages commit atomically (two-phase commit).
+
+    The Hibernate monitor is enabled through the hibernate.* properties only: the custom ConnectionProvider decorates
+    the DataSource the container passes to Hibernate, and the custom transaction coordinator observes every Session.
+-->
+<persistence xmlns="http://xmlns.jcp.org/xml/ns/persistence"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xsi:schemaLocation="http://xmlns.jcp.org/xml/ns/persistence http://xmlns.jcp.org/xml/ns/persistence/persistence_2_2.xsd"
+             version="2.2">
+
+    <persistence-unit name="forum-local" transaction-type="RESOURCE_LOCAL">
+        <provider>org.hibernate.jpa.HibernatePersistenceProvider</provider>
+        <non-jta-data-source>java:jboss/datasources/ForumDS</non-jta-data-source>
+
+        <class>com.vladmihalcea.jboss.hibernate.forum.domain.Post</class>
+        <class>com.vladmihalcea.jboss.hibernate.forum.domain.PostComment</class>
+        <class>com.vladmihalcea.jboss.hibernate.forum.domain.Tag</class>
+        <class>com.vladmihalcea.jboss.hibernate.forum.domain.AuditLog</class>
+        <exclude-unlisted-classes>true</exclude-unlisted-classes>
+        <shared-cache-mode>ENABLE_SELECTIVE</shared-cache-mode>
+        <validation-mode>NONE</validation-mode>
+
+        <properties>
+            <!-- Custom ConnectionProvider: container DataSource + datasource-proxy SQL logging + connection metrics -->
+            <property name="hibernate.connection.provider_class"
+                      value="com.vladmihalcea.jboss.hibernate.monitor.connection.MonitoringConnectionProvider"/>
+
+            <!-- Resource-local (JDBC) transactions observed by the monitor -->
+            <property name="hibernate.transaction.coordinator_class"
+                      value="com.vladmihalcea.jboss.hibernate.monitor.transaction.MonitoringTransactionCoordinatorBuilder"/>
+            <property name="hibernate.monitor.transaction.coordinator" value="jdbc"/>
+
+            <!-- Hibernate Statistics, attributed to the current transaction and exposed as Dropwizard gauges -->
+            <property name="hibernate.generate_statistics" value="true"/>
+            <property name="hibernate.stats.factory"
+                      value="com.vladmihalcea.jboss.hibernate.monitor.statistics.TransactionStatisticsFactory"/>
+
+            <!-- This persistence unit owns the schema. Use a dedicated database, since create-drop drops the tables. -->
+            <property name="hibernate.hbm2ddl.auto" value="create-drop"/>
+            <property name="hibernate.dialect" value="org.hibernate.dialect.PostgreSQL95Dialect"/>
+            <property name="hibernate.jdbc.batch_size" value="10"/>
+            <property name="hibernate.order_inserts" value="true"/>
+            <property name="hibernate.order_updates" value="true"/>
+
+            <!--
+                Second-level cache: the forum region of the Infinispan cluster, shared by both persistence units,
+                through the Hibernate JCache region factory and the Infinispan remote (Hot Rod) JCache provider,
+                which reads its settings from hotrod-client.properties. The ${...} expressions are resolved by JBoss,
+                since configure-forum.cli enables the EE subsystem spec-descriptor-property-replacement attribute.
+            -->
+            <property name="hibernate.cache.use_second_level_cache" value="${forum.cache.enabled:true}"/>
+            <property name="hibernate.cache.region.factory_class" value="jcache"/>
+            <property name="hibernate.javax.cache.provider" value="org.infinispan.jcache.remote.JCachingProvider"/>
+            <!--
+                JBoss replaces any region factory with the embedded Infinispan one of its own subsystem, unless this
+                WildFly setting is false, and it prefixes the region names with the persistence unit name, while
+                both persistence units share one region of the Infinispan cluster.
+            -->
+            <property name="wildfly.jpa.regionfactory" value="false"/>
+            <property name="hibernate.cache.region_prefix" value=""/>
+            <property name="hibernate.javax.cache.missing_cache_strategy" value="fail"/>
+
+            <!-- Hibernate monitor -->
+            <property name="hibernate.monitor.unique_name" value="forum"/>
+            <property name="hibernate.monitor.metrics.log_reporter_millis" value="60000"/>
+            <property name="hibernate.monitor.metrics.jmx_enabled" value="true"/>
+            <property name="hibernate.monitor.transaction.time_threshold_millis" value="500"/>
+            <!-- Skip the command framework in the transaction origin, so it shows the command or the service -->
+            <property name="hibernate.monitor.transaction.origin_excluded_packages"
+                      value="com.vladmihalcea.jboss.hibernate.forum.command.CommandContext,
+                             com.vladmihalcea.jboss.hibernate.forum.command.Commands,
+                             com.vladmihalcea.jboss.hibernate.forum.command.TransactionScope,
+                             com.vladmihalcea.jboss.hibernate.forum.command.ResourceLocalTransactionStrategy,
+                             com.vladmihalcea.jboss.hibernate.forum.command.JtaTransactionStrategy,
+                             com.vladmihalcea.jboss.hibernate.forum.command.JtaCommandExecutor,
+                             com.vladmihalcea.jboss.hibernate.forum.persistence.ResourceLocalTransactions"/>
+            <property name="hibernate.monitor.connection.lease_time_threshold_millis" value="500"/>
+            <property name="hibernate.monitor.sql.log" value="true"/>
+            <property name="hibernate.monitor.persistence_context.log" value="true"/>
+            <property name="hibernate.monitor.persistence_context.max_entries" value="50"/>
+            <property name="hibernate.monitor.db_transaction_id.resolve" value="true"/>
+        </properties>
+    </persistence-unit>
+
+    <persistence-unit name="forum-xa" transaction-type="JTA">
+        <provider>org.hibernate.jpa.HibernatePersistenceProvider</provider>
+        <jta-data-source>java:jboss/datasources/ForumXADS</jta-data-source>
+
+        <class>com.vladmihalcea.jboss.hibernate.forum.domain.Post</class>
+        <class>com.vladmihalcea.jboss.hibernate.forum.domain.PostComment</class>
+        <class>com.vladmihalcea.jboss.hibernate.forum.domain.Tag</class>
+        <class>com.vladmihalcea.jboss.hibernate.forum.domain.AuditLog</class>
+        <exclude-unlisted-classes>true</exclude-unlisted-classes>
+        <shared-cache-mode>ENABLE_SELECTIVE</shared-cache-mode>
+        <validation-mode>NONE</validation-mode>
+
+        <properties>
+            <property name="hibernate.connection.provider_class"
+                      value="com.vladmihalcea.jboss.hibernate.monitor.connection.MonitoringConnectionProvider"/>
+
+            <!--
+                JTA transactions: the JPA subsystem sets the JBoss JtaPlatform, and the monitor reports when an
+                EntityManager joins a JTA transaction, which Hibernate never notifies the transaction observers about.
+            -->
+            <property name="hibernate.transaction.coordinator_class"
+                      value="com.vladmihalcea.jboss.hibernate.monitor.transaction.MonitoringTransactionCoordinatorBuilder"/>
+            <property name="hibernate.monitor.transaction.coordinator" value="jta"/>
+
+            <property name="hibernate.generate_statistics" value="true"/>
+            <property name="hibernate.stats.factory"
+                      value="com.vladmihalcea.jboss.hibernate.monitor.statistics.TransactionStatisticsFactory"/>
+
+            <!-- The forum-local persistence unit owns the schema -->
+            <property name="hibernate.hbm2ddl.auto" value="none"/>
+            <property name="hibernate.dialect" value="org.hibernate.dialect.PostgreSQL95Dialect"/>
+            <property name="hibernate.jdbc.batch_size" value="10"/>
+            <property name="hibernate.order_inserts" value="true"/>
+            <property name="hibernate.order_updates" value="true"/>
+
+            <property name="hibernate.cache.use_second_level_cache" value="${forum.cache.enabled:true}"/>
+            <property name="hibernate.cache.region.factory_class" value="jcache"/>
+            <property name="hibernate.javax.cache.provider" value="org.infinispan.jcache.remote.JCachingProvider"/>
+            <property name="wildfly.jpa.regionfactory" value="false"/>
+            <property name="hibernate.cache.region_prefix" value=""/>
+            <property name="hibernate.javax.cache.missing_cache_strategy" value="fail"/>
+
+            <property name="hibernate.monitor.unique_name" value="forum-xa"/>
+            <property name="hibernate.monitor.metrics.log_reporter_millis" value="60000"/>
+            <property name="hibernate.monitor.metrics.jmx_enabled" value="true"/>
+            <property name="hibernate.monitor.transaction.time_threshold_millis" value="500"/>
+            <property name="hibernate.monitor.transaction.origin_excluded_packages"
+                      value="com.vladmihalcea.jboss.hibernate.forum.command.CommandContext,
+                             com.vladmihalcea.jboss.hibernate.forum.command.Commands,
+                             com.vladmihalcea.jboss.hibernate.forum.command.TransactionScope,
+                             com.vladmihalcea.jboss.hibernate.forum.command.ResourceLocalTransactionStrategy,
+                             com.vladmihalcea.jboss.hibernate.forum.command.JtaTransactionStrategy,
+                             com.vladmihalcea.jboss.hibernate.forum.command.JtaCommandExecutor"/>
+            <property name="hibernate.monitor.connection.lease_time_threshold_millis" value="500"/>
+            <property name="hibernate.monitor.sql.log" value="true"/>
+            <property name="hibernate.monitor.persistence_context.log" value="true"/>
+            <property name="hibernate.monitor.persistence_context.max_entries" value="50"/>
+            <property name="hibernate.monitor.db_transaction_id.resolve" value="true"/>
+        </properties>
+    </persistence-unit>
+
+</persistence>

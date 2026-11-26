@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    The forum uses the JBoss EAP 7.4 JPA subsystem, with its Hibernate ORM 5.3 (org.hibernate module), so the WAR
+    doesn't bundle Hibernate. It only bundles the Infinispan Hot Rod client, which runs on the Elytron and
+    wildfly-common modules of the server.
+-->
+<jboss-deployment-structure xmlns="urn:jboss:deployment-structure:1.2">
+    <deployment>
+        <dependencies>
+            <module name="org.wildfly.security.elytron"/>
+            <module name="org.wildfly.common"/>
+        </dependencies>
+    </deployment>
+</jboss-deployment-structure>

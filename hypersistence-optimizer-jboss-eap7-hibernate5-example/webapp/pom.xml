@@ -1,0 +1,345 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xmlns="http://maven.apache.org/POM/4.0.0"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/maven-v4_0_0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>io.hypersistence</groupId>
+        <artifactId>hypersistence-optimizer-jboss-eap7-hibernate5-example</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>hypersistence-optimizer-jboss-eap7-hibernate5-webapp</artifactId>
+    <packaging>war</packaging>
+    <name>Hypersistence Optimizer - JBoss EAP 7.4 with Hibernate 5.3 example - webapp</name>
+    <description>
+        Forum web application deployed to JBoss EAP 7.4, using the Hibernate ORM 5.3 of its JPA subsystem, and
+        bundling the Hibernate monitor and Hypersistence Optimizer.
+    </description>
+
+    <properties>
+        <!--
+            The Arquillian tests are skipped unless the arquillian-managed or arquillian-remote profile is active.
+            jboss.home is the server used by Arquillian, jboss-cli, and the forum.log checks, and jboss.java.home
+            is the JDK the managed server runs on (Java 8, like the main code target).
+        -->
+        <skip.arquillian.tests>true</skip.arquillian.tests>
+        <arquillian.launch>managed</arquillian.launch>
+        <jboss.home>${project.build.directory}/wildfly-${wildfly.version}</jboss.home>
+        <jboss.java.home>${java.home}</jboss.java.home>
+        <wildfly.unpack.skip>false</wildfly.unpack.skip>
+        <!--
+            Extra JVM options of the managed server, e.g. a debugger agent (test-arquillian.bat ... debug). The default
+            is a harmless system property, since an empty value would leave the placeholder in arquillian.xml.
+        -->
+        <jboss.debug.options>-Dforum.debug=false</jboss.debug.options>
+    </properties>
+
+    <!--
+        JBoss EAP 7.4 provides these libraries as modules, while the Infinispan Hot Rod client and the provided
+        hibernate-core depend on them with compile scope, so they are managed as provided here:
+        - jboss-logging (org.jboss.logging module): 3.6, since the WildFly Arquillian client calls its 3.6 API in tests,
+        - the javax.transaction API (javax.transaction.api module),
+        - wildfly-common (org.wildfly.common module, added by WEB-INF/jboss-deployment-structure.xml).
+    -->
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.jboss.logging</groupId>
+                <artifactId>jboss-logging</artifactId>
+                <version>3.6.1.Final</version>
+                <scope>provided</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.jboss.spec.javax.transaction</groupId>
+                <artifactId>jboss-transaction-api_1.2_spec</artifactId>
+                <version>1.1.1.Final</version>
+                <scope>provided</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.wildfly.common</groupId>
+                <artifactId>wildfly-common</artifactId>
+                <version>1.6.0.Final</version>
+                <scope>provided</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <dependency>
+            <groupId>${project.groupId}</groupId>
+            <artifactId>hypersistence-optimizer-jboss-eap7-hibernate5-monitor</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>io.hypersistence</groupId>
+            <artifactId>hypersistence-optimizer</artifactId>
+        </dependency>
+
+        <!-- Provided by the JPA subsystem of JBoss EAP 7.4 (the org.hibernate module) -->
+        <dependency>
+            <groupId>org.hibernate</groupId>
+            <artifactId>hibernate-core</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <!--
+            The public parent declares datasource-proxy as a test dependency of every module, and a direct test
+            dependency wins over the transitive compile one of the monitor, which would leave it out of the WAR.
+        -->
+        <dependency>
+            <groupId>net.ttddyy</groupId>
+            <artifactId>datasource-proxy</artifactId>
+            <scope>compile</scope>
+        </dependency>
+
+        <!--
+            Second-level cache: Hibernate JCache + the Infinispan remote (Hot Rod) JCache provider. EAP 7.4 ships no
+            hibernate-jcache module, so the WAR bundles it, while hibernate-core comes from the org.hibernate module.
+        -->
+        <dependency>
+            <groupId>org.hibernate</groupId>
+            <artifactId>hibernate-jcache</artifactId>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.hibernate</groupId>
+                    <artifactId>hibernate-core</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
+        <dependency>
+            <groupId>org.infinispan</groupId>
+            <artifactId>infinispan-jcache-remote</artifactId>
+            <!--
+                The Hot Rod client uses Elytron for its SASL authentication only. JBoss EAP 7.4 provides Elytron as
+                the org.wildfly.security.elytron module (WEB-INF/jboss-deployment-structure.xml), and the test-scoped
+                WildFly Arquillian stack would otherwise mix Elytron 1.x and 2.x jars in the WAR.
+            -->
+            <exclusions>
+                <exclusion>
+                    <groupId>org.wildfly.security</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
+        <dependency>
+            <groupId>javax.cache</groupId>
+            <artifactId>cache-api</artifactId>
+        </dependency>
+
+        <!-- Java EE 8 (JPA 2.2, EJB 3.2, JMS 2.0, Servlet 4.0, javax.transaction) is provided by JBoss EAP 7.4 -->
+        <dependency>
+            <groupId>javax</groupId>
+            <artifactId>javaee-api</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <!-- Test dependencies -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>org.hsqldb</groupId>
+            <artifactId>hsqldb</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-classic</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>${project.groupId}</groupId>
+            <artifactId>hypersistence-optimizer-jboss-eap7-hibernate5-monitor</artifactId>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- The Arquillian tests check the database state directly -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- Arquillian API, the container adapter is added by the arquillian-managed/arquillian-remote profiles -->
+        <dependency>
+            <groupId>org.jboss.arquillian.junit5</groupId>
+            <artifactId>arquillian-junit5-container</artifactId>
+            <version>${arquillian.version}</version>
+            <scope>test</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>org.wildfly.arquillian</groupId>
+            <artifactId>wildfly-arquillian-common</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <finalName>forum</finalName>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-war-plugin</artifactId>
+                <configuration>
+                    <failOnMissingWebXml>false</failOnMissingWebXml>
+                </configuration>
+            </plugin>
+            <!-- Copy the JBoss CLI scripts and the JDBC drivers they deploy to target/jboss -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-resources-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>copy-jboss-scripts</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>copy-resources</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.build.directory}/jboss</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>src/main/jboss</directory>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>copy-jdbc-drivers</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>copy</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.build.directory}/jboss</outputDirectory>
+                            <stripVersion>true</stripVersion>
+                            <artifactItems>
+                                <artifactItem>
+                                    <groupId>org.postgresql</groupId>
+                                    <artifactId>postgresql</artifactId>
+                                    <version>${postgresql.version}</version>
+                                </artifactItem>
+                            </artifactItems>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- The Arquillian *IT tests deploy the packaged forum.war, so they run after the package phase -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
+                <configuration>
+                    <skipITs>${skip.arquillian.tests}</skipITs>
+                    <systemPropertyVariables>
+                        <arquillian.launch>${arquillian.launch}</arquillian.launch>
+                        <jboss.home>${jboss.home}</jboss.home>
+                        <jboss.java.home>${jboss.java.home}</jboss.java.home>
+                        <jboss.debug.options>${jboss.debug.options}</jboss.debug.options>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
+    <profiles>
+        <!--
+            Starts a JBoss server, runs the Arquillian tests against it, and stops it.
+            By default, it unpacks WildFly 23.0.2 (the JBoss EAP 7.4 base) into target. To use JBoss EAP 7.4 instead:
+            mvn verify -Parquillian-managed -Djboss.home=C:\jboss-eap-7.4 -Dwildfly.unpack.skip=true -Djboss.java.home=C:\jdk-8
+        -->
+        <profile>
+            <id>arquillian-managed</id>
+            <properties>
+                <skip.arquillian.tests>false</skip.arquillian.tests>
+                <arquillian.launch>managed</arquillian.launch>
+            </properties>
+            <dependencies>
+                <dependency>
+                    <groupId>org.wildfly.arquillian</groupId>
+                    <artifactId>wildfly-arquillian-container-managed</artifactId>
+                    <scope>test</scope>
+                </dependency>
+            </dependencies>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-dependency-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>unpack-wildfly</id>
+                                <phase>pre-integration-test</phase>
+                                <goals>
+                                    <goal>unpack</goal>
+                                </goals>
+                                <configuration>
+                                    <skip>${wildfly.unpack.skip}</skip>
+                                    <outputDirectory>${project.build.directory}</outputDirectory>
+                                    <artifactItems>
+                                        <artifactItem>
+                                            <groupId>org.wildfly</groupId>
+                                            <artifactId>wildfly-dist</artifactId>
+                                            <version>${wildfly.version}</version>
+                                            <type>zip</type>
+                                        </artifactItem>
+                                    </artifactItems>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!--
+            Runs the Arquillian tests against a JBoss EAP 7.4 server that is already running:
+            mvn verify -Parquillian-remote -Djboss.home=C:\jboss-eap-7.4
+            jboss.home is still needed to run jboss-cli and read standalone/log/forum.log.
+        -->
+        <profile>
+            <id>arquillian-remote</id>
+            <properties>
+                <skip.arquillian.tests>false</skip.arquillian.tests>
+                <arquillian.launch>remote</arquillian.launch>
+            </properties>
+            <dependencies>
+                <dependency>
+                    <groupId>org.wildfly.arquillian</groupId>
+                    <artifactId>wildfly-arquillian-container-remote</artifactId>
+                    <scope>test</scope>
+                </dependency>
+            </dependencies>
+        </profile>
+    </profiles>
+
+</project>

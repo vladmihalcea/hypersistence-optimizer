@@ -1,0 +1,302 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xmlns="http://maven.apache.org/POM/4.0.0"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/maven-v4_0_0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>io.hypersistence</groupId>
+        <artifactId>hypersistence-optimizer-public-parent</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>hypersistence-optimizer-jboss-eap7-hibernate5-example</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <name>Hypersistence Optimizer - JBoss EAP 7.4 with Hibernate 5.3 example</name>
+    <description>
+        Replicating prototype that runs on JBoss EAP 7.4 (Java EE 8, Java 8) with the Hibernate ORM 5.3 of its JPA
+        subsystem, and scans what Hibernate does at runtime: when each Hibernate transaction starts and ends, which
+        SQL statements it generates (linked through a txId MDC entry), the per-transaction Hibernate Statistics, and
+        the content of the Hibernate Session (persistence context) at transaction end. A custom ConnectionProvider
+        decorates the JBoss DataSource, and Dropwizard Metrics are reported the same way FlexyPool does (Slf4j + JMX
+        reporters). Hypersistence Optimizer runs next to the monitor, and its runtime events are linked to the
+        transactions. Arquillian tests deploy the WAR to WildFly 23 (the JBoss EAP 7.4 base) or to a running JBoss
+        EAP 7.4.
+    </description>
+
+    <modules>
+        <module>monitor</module>
+        <module>webapp</module>
+    </modules>
+
+    <properties>
+        <!--
+            The main code targets Java 8, the JDK JBoss EAP 7.4 and Hibernate 5.3 were released for. The build and
+            the tests use the Java 17 toolchain (selected by the public parent from ~/.m2/toolchains.xml), since
+            JUnit 6 and the WildFly Arquillian adapter require Java 17, while the server runs on jboss.java.home.
+        -->
+        <jdk.version>17</jdk.version>
+        <java.release>8</java.release>
+        <java.test.release>17</java.test.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+
+        <!-- Plugin versions -->
+        <maven-compiler-plugin.version>3.13.0</maven-compiler-plugin.version>
+        <maven-surefire-plugin.version>3.5.5</maven-surefire-plugin.version>
+        <maven-war-plugin.version>3.4.0</maven-war-plugin.version>
+        <maven-resources-plugin.version>3.3.1</maven-resources-plugin.version>
+        <maven-dependency-plugin.version>3.8.1</maven-dependency-plugin.version>
+        <maven-failsafe-plugin.version>3.5.5</maven-failsafe-plugin.version>
+
+        <!-- Persistence: the Hibernate ORM version of the JPA subsystem of WildFly 23 / JBoss EAP 7.4 -->
+        <hibernate.version>5.3.20.Final</hibernate.version>
+        <datasource-proxy.version>1.11.0</datasource-proxy.version>
+        <hypersistence-tsid.version>2.1.4</hypersistence-tsid.version>
+        <hsqldb.version>2.7.4</hsqldb.version>
+        <postgresql.version>42.7.7</postgresql.version>
+
+        <!-- Metrics (same version FlexyPool uses) -->
+        <dropwizard.metrics.version>4.2.28</dropwizard.metrics.version>
+
+        <!-- Narayana 5.13 (javax.transaction, like JBoss EAP 7.4) runs the JTA tests outside JBoss -->
+        <narayana.version>5.13.1.Final</narayana.version>
+
+        <!--
+            Second-level cache: Hibernate JCache with the Infinispan remote (Hot Rod) JCache provider. 11.0 is the
+            Infinispan version of JBoss EAP 7.4, and the last Hot Rod client line that runs on Java 8.
+        -->
+        <infinispan.version>11.0.9.Final</infinispan.version>
+        <jcache.version>1.1.1</jcache.version>
+
+        <!-- Arquillian integration tests, run against WildFly 23 (the EAP 7.4 base) or a running EAP 7.4 -->
+        <arquillian.version>1.10.2.Final</arquillian.version>
+        <wildfly-arquillian.version>5.1.0.Final</wildfly-arquillian.version>
+        <wildfly.version>23.0.2.Final</wildfly.version>
+
+        <!-- JBoss EAP 7.4 is a Java EE 8 (javax.*) server: JPA 2.2, EJB 3.2, JMS 2.0, Servlet 4.0 -->
+        <javaee-api.version>8.0.1</javaee-api.version>
+
+        <!-- Logging: EAP 7.4 exposes SLF4J 1.7.x through the org.slf4j module, so we compile against 1.7.x -->
+        <slf4j.version>1.7.36</slf4j.version>
+        <logback.version>1.2.11</logback.version>
+
+        <!-- Testing -->
+        <junit.version>6.0.3</junit.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.hibernate</groupId>
+                <artifactId>hibernate-core</artifactId>
+                <version>${hibernate.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.hibernate</groupId>
+                <artifactId>hibernate-jcache</artifactId>
+                <version>${hibernate.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>io.dropwizard.metrics</groupId>
+                <artifactId>metrics-core</artifactId>
+                <version>${dropwizard.metrics.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>io.dropwizard.metrics</groupId>
+                <artifactId>metrics-jmx</artifactId>
+                <version>${dropwizard.metrics.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>net.ttddyy</groupId>
+                <artifactId>datasource-proxy</artifactId>
+                <version>${datasource-proxy.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>io.hypersistence</groupId>
+                <artifactId>hypersistence-tsid</artifactId>
+                <version>${hypersistence-tsid.version}</version>
+            </dependency>
+
+            <!-- The version comes from the public parent, the default (javax) jar supports Hibernate 5.3 -->
+            <dependency>
+                <groupId>io.hypersistence</groupId>
+                <artifactId>hypersistence-optimizer</artifactId>
+                <version>${hypersistence-optimizer.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.jboss.arquillian</groupId>
+                <artifactId>arquillian-bom</artifactId>
+                <version>${arquillian.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
+            <dependency>
+                <groupId>org.wildfly.arquillian</groupId>
+                <artifactId>wildfly-arquillian-common</artifactId>
+                <version>${wildfly-arquillian.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.wildfly.arquillian</groupId>
+                <artifactId>wildfly-arquillian-container-managed</artifactId>
+                <version>${wildfly-arquillian.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.wildfly.arquillian</groupId>
+                <artifactId>wildfly-arquillian-container-remote</artifactId>
+                <version>${wildfly-arquillian.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-api</artifactId>
+                <version>${slf4j.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>ch.qos.logback</groupId>
+                <artifactId>logback-classic</artifactId>
+                <version>${logback.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.hsqldb</groupId>
+                <artifactId>hsqldb</artifactId>
+                <version>${hsqldb.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.postgresql</groupId>
+                <artifactId>postgresql</artifactId>
+                <version>${postgresql.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>javax</groupId>
+                <artifactId>javaee-api</artifactId>
+                <version>${javaee-api.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.jboss.narayana.jta</groupId>
+                <artifactId>narayana-jta</artifactId>
+                <version>${narayana.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.jboss.narayana.jta</groupId>
+                <artifactId>jdbc</artifactId>
+                <version>${narayana.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.infinispan</groupId>
+                <artifactId>infinispan-jcache-remote</artifactId>
+                <version>${infinispan.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>javax.cache</groupId>
+                <artifactId>cache-api</artifactId>
+                <version>${jcache.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>${project.groupId}</groupId>
+                <artifactId>hypersistence-optimizer-jboss-eap7-hibernate5-monitor</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>${project.groupId}</groupId>
+                <artifactId>hypersistence-optimizer-jboss-eap7-hibernate5-monitor</artifactId>
+                <version>${project.version}</version>
+                <type>test-jar</type>
+            </dependency>
+
+            <dependency>
+                <groupId>org.junit</groupId>
+                <artifactId>junit-bom</artifactId>
+                <version>${junit.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <build>
+        <!--
+            The public parent filters the test resources, which would resolve the ${jboss.home} placeholders of
+            arquillian.xml at build time, instead of letting Arquillian resolve them from the system properties.
+        -->
+        <testResources>
+            <testResource>
+                <directory>src/test/resources</directory>
+                <filtering>false</filtering>
+            </testResource>
+        </testResources>
+
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <version>${maven-compiler-plugin.version}</version>
+                    <configuration>
+                        <release>${java.release}</release>
+                        <testRelease>${java.test.release}</testRelease>
+                        <parameters>true</parameters>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <version>${maven-surefire-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-war-plugin</artifactId>
+                    <version>${maven-war-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-resources-plugin</artifactId>
+                    <version>${maven-resources-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-dependency-plugin</artifactId>
+                    <version>${maven-dependency-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-failsafe-plugin</artifactId>
+                    <version>${maven-failsafe-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>3.4.2</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+    </build>
+
+    <licenses>
+        <license>
+            <name>Apache License, Version 2.0</name>
+            <url>https://www.apache.org/licenses/LICENSE-2.0</url>
+        </license>
+    </licenses>
+
+</project>
