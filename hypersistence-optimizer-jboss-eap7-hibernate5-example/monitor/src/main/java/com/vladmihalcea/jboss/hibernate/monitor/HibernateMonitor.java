@@ -1,5 +1,6 @@
 package com.vladmihalcea.jboss.hibernate.monitor;
 
+import com.vladmihalcea.jboss.hibernate.monitor.lock.LockMonitor;
 import com.vladmihalcea.jboss.hibernate.monitor.metric.Histogram;
 import com.vladmihalcea.jboss.hibernate.monitor.metric.Metrics;
 import com.vladmihalcea.jboss.hibernate.monitor.metric.Timer;
@@ -66,9 +67,12 @@ public class HibernateMonitor implements Service, Configurable, Startable, Stopp
     private final AtomicLong concurrentConnectionCount = new AtomicLong();
     private final AtomicLong concurrentTransactionCount = new AtomicLong();
 
+    private LockMonitor lockMonitor;
+
     @Override
     public void configure(@SuppressWarnings("rawtypes") Map settings) {
         this.configuration = MonitorConfiguration.from(settings);
+        this.lockMonitor = configuration.isInspectLocks() ? new LockMonitor(configuration) : null;
         this.metrics = configuration.getMetricsFactory().newInstance(configuration);
         this.transactionTimer = metrics.timer(TRANSACTION_MILLIS);
         this.connectionAcquisitionTimer = metrics.timer(CONNECTION_ACQUISITION_MILLIS);
@@ -100,6 +104,13 @@ public class HibernateMonitor implements Service, Configurable, Startable, Stopp
 
     public Metrics getMetrics() {
         return metrics;
+    }
+
+    /**
+     * @return the lock monitor, or {@code null} if the locks are not inspected
+     */
+    public LockMonitor getLockMonitor() {
+        return lockMonitor;
     }
 
     /**

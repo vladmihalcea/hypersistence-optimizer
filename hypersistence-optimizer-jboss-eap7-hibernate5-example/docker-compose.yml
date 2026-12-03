@@ -6,6 +6,11 @@
 # The forum database runs on the local PostgreSQL server (localhost:5432), whose max_prepared_transactions must be
 # greater than 0, since the XA DataSource uses prepared transactions (two-phase commit). Create it once with:
 #   psql -U postgres -c "create database forum"
+#
+# The db2 service belongs to the db2 profile, so the commands above don't start it. The monitor tests use it when
+# they run with -Dmonitor.database=db2 (APPDB database, db2inst1/admin):
+#   docker compose --profile db2 up -d db2     the first start creates the instance and the database, which takes
+#                                              a few minutes, until the log shows "Setup has completed"
 name: hypersistence-optimizer-jboss
 
 services:
@@ -36,3 +41,19 @@ services:
       interval: 2s
       timeout: 5s
       retries: 60
+
+  db2:
+    image: icr.io/db2_community/db2:12.1.6.0
+    container_name: hypersistence-optimizer-jboss-db2
+    profiles: ["db2"]
+    privileged: true
+    ports:
+      - "50000:50000"
+    environment:
+      LICENSE: accept
+      DB2INSTANCE: db2inst1
+      DB2INST1_PASSWORD: admin
+      DBNAME: APPDB
+      ARCHIVE_LOGS: "false"
+      AUTOCONFIG: "false"
+      PERSISTENT_HOME: "false"

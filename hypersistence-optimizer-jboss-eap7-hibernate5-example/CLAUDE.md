@@ -43,7 +43,11 @@ toolchain. The managed WildFly runs on `jboss.java.home`, which must be a Java 8
 `d:/.m2/repository`. The monitor tests (`AbstractMonitorTest`: `HibernateMonitorTest`, `HypersistenceOptimizerTest`)
 use the local PostgreSQL `high_performance_java_persistence` database (`localhost:5432`, `postgres`/`admin`,
 `PostgreSQL95Dialect`, `create-drop`); `JtaMonitorTest` and the webapp unit tests use HSQLDB in-memory. None needs
-JBoss or Docker.
+JBoss or Docker. `-Dmonitor.database=db2` switches `AbstractMonitorTest` to Db2 (`AbstractMonitorTest.Database`:
+`localhost:50000`, `APPDB`, `db2inst1`/`admin`, `DB297Dialect`), e.g. `-Dtest=LockMonitorTest -Dmonitor.database=db2`;
+the `db2` service of `docker-compose.yml` (profile `db2`, so `docker compose up` doesn't start it) provides it, and
+a local `ho-guide-db2` container with the same settings works too. On Db2, two `HibernateMonitorTest` tests fail by
+design (no `dbTxId` query, JCC refuses `Connection.close()` with an open transaction, -4471).
 
 Run the scripts from this module folder; from the repository root, `test2.bat` builds it with the other toolchain-17
 modules (`-pl` lists the aggregator and its two submodules).
@@ -94,6 +98,34 @@ Bash, prefix `docker exec` commands that take container paths with `MSYS_NO_PATH
     progress.
   - The monitor never acquires a JDBC connection on its own: the database transaction id is resolved only while the
     Session is physically connected (JTA releases the connection after every statement).
+  - The SQL log line carries the JDBC update count (`MonitoringQueryLogEntryCreator`, `UpdateCount:1` or
+    `UpdateCount:[1, 1]`), and the summary `updatedRows=N`. The SLF4J logging listener is built by hand (not
+    `logQueryBySlf4j`) to set the entry creator, and added before `MonitoringQueryListener`, since datasource-proxy
+    calls the listeners in order.
+  - `lock/` (`hibernate.monitor.locks.inspect`, off by default, on in the forum units): `MonitoringQueryListener`
+    passes `executionInfo.getStatement().getConnection()` (the original, unproxied Statement, so the inspection
+    queries are neither logged nor counted) of every successful statement of a transaction owned by the same monitor
+    to `LockMonitor`, which resolves a `LockInspector` from the first connection's metadata (`PostgreSQL` 9.6+,
+    `DB2/...` = Db2 LUW; Db2 for z/OS reports `DB2` and is unsupported), diffs the held locks (`TransactionLocks`)
+    to log what each statement acquired (DEBUG), logs new blocked sessions (WARN), and writes the lock report from
+    `SessionMonitor.finish()`. `SessionMonitor.beforeCompletion` inspects once more only if the Session is
+    physically connected (resource-local). `PostgreSQLLockInspector` sends `SAVEPOINT; SELECT
+    pg_stat_clear_snapshot(); held locks; blocked sessions; RELEASE SAVEPOINT` in one `execute`, and rolls back to
+    the savepoint on failure, since a failed query aborts a PostgreSQL transaction (`pg_stat_activity` is cached per
+    transaction, hence the snapshot clear). `Db2LockInspector` uses `MON_GET_LOCKS` and `SYSIBMADM.MON_LOCKWAITS`
+    `WITH UR`. When testing Db2 lock waits with the `db2` command line, use `+c`, or the CLP commits after every
+    command. `locks.inspected_statements=modifying` limits the inspection to statements with an update count and
+    `SELECT ... FOR UPDATE`/`KEEP UPDATE LOCKS` queries.
+  - Db2 for z/OS (`Db2zOSLockInspector`, a prototype never run on z/OS; the client runs z/OS): detected by product
+    name `DB2` + version `DSN...`, needs `hibernate.monitor.locks.databases` (never `*`, which scans the whole IRLM,
+    and the list is validated because it's inlined into `SYSIBMADM.BLOCKING_THREADS('...')`). It filters the rows by
+    the LUWID derived from the JCC correlation token (`Db2Correlator`: `getDB2Correlator()` by reflection through
+    IronJacamar's `getUnderlyingConnection()` and the public `DB2Connection` interface; LUWID = hex IP.hex port.unique
+    id, leading digit 0-9 → G-P). The unique id alone isn't unique: JCC derives it from the connect time (verified on
+    LUW, where `getDB2Correlator()` equals `APPLICATION_ID()`). No waiters on z/OS (IFCID 150 is IFI-only), so the
+    report carries the correlation token, which DSNT375I/DSNT376I print in THREAD-INFO. `Db2zOSLockProbeTest`
+    (skipped without `-Ddb2zos.url`) verifies the assumptions through a tunnel and writes
+    `target/db2zos-probe-*.txt`; it rolls back its updates and never prints other threads' rows.
   - `statistics/TransactionStatistics extends StatisticsImpl` (+ `TransactionStatisticsFactory`,
     `hibernate.stats.factory`).
   - `metric/` mirrors FlexyPool's `flexy-pool-core` metric API and `flexy-dropwizard-metrics` (plus `gauge`).
@@ -104,8 +136,10 @@ Bash, prefix `docker exec` commands that take container paths with `MSYS_NO_PATH
   - The transaction origin skips `org.hibernate.`, `io.hypersistence.optimizer.`, JDK, and JBoss frames (EJB
     `$$$view` proxies, `org.jboss.`, `org.wildfly.`, Undertow, Narayana, Artemis) plus
     `hibernate.monitor.transaction.origin_excluded_packages`, and is formatted by hand (no `StackWalker` on Java 8).
-  - Tests: `HibernateMonitorTest`, `HypersistenceOptimizerTest` (local PostgreSQL, resource-local, `doInJPA` with the
-    `EntityManager`, unwrapping the `Session` only for Hibernate-specific APIs), `jta/JtaMonitorTest`
+  - Tests: `HibernateMonitorTest`, `HypersistenceOptimizerTest`, `lock/LockMonitorTest` (local PostgreSQL or Db2,
+    resource-local, `doInJPA` with the `EntityManager`, unwrapping the `Session` only for Hibernate-specific APIs;
+    `LockMonitorTest` blocks a second transaction on a row lock, and waits for it on a connection of its own),
+    `jta/JtaMonitorTest`
     (standalone Narayana 5.13 + `JBossStandAloneJtaPlatform` + HSQLDB `JDBCXADataSource` through
     `util/NarayanaTransactionalDataSource`).
 - `webapp/` (war, finalName `forum`) — `META-INF/persistence.xml` defines `forum-local` (`RESOURCE_LOCAL`,
@@ -155,7 +189,9 @@ Bash, prefix `docker exec` commands that take container paths with `MSYS_NO_PATH
   Hibernate, jboss-logging, the javax.transaction API, wildfly-common, or Elytron in the WAR (`webapp/pom.xml` manages
   the transitive ones as `provided`). Java EE 8 APIs come from `javax:javaee-api` 8.0.1, `provided`.
 - Monitor callbacks must never change the outcome of a transaction: catch and log `RuntimeException`s in Hibernate
-  callbacks (a `Synchronization` failure becomes a `LocalSynchronizationException`).
+  callbacks (a `Synchronization` failure becomes a `LocalSynchronizationException`, and a `TransactionObserver`
+  failure in `beforeCompletion` marks the transaction for rollback). A monitor query on PostgreSQL must run in a
+  savepoint, since any failed query aborts the transaction, and never after a failed statement.
 - Never initialize proxies or lazy collections when printing the persistence context.
 - `LogCapture` (test) snapshots the MDC on append, because logback copies the MDC lazily.
 - Use a dedicated database: `hibernate.hbm2ddl.auto=create-drop`. The forum DataSources use the local PostgreSQL

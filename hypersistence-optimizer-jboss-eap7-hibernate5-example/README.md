@@ -6,7 +6,9 @@ subsystem, the pairing EAP 7.4 ships with, and scans what Hibernate does at runt
 - **when every Hibernate transaction starts and ends**, and which application method started it, for both
   resource-local (JDBC) and **JTA** transactions (EJB CMT, MDB deliveries, XA with JMS),
 - **which SQL statements it generates**, all linked by the **`txId` MDC entry** (plus the database transaction id
-  as `dbTxId`, and the command workflow as `workflowId`),
+  as `dbTxId`, and the command workflow as `workflowId`), with the **JDBC update count** of every DML statement,
+- **which locks every statement acquires**, and **which sessions wait for the locks of the transaction**, with a
+  lock report at the end of the transaction (PostgreSQL and Db2 for Linux, UNIX, and Windows),
 - the **per-transaction Hibernate Statistics** (entities loaded, lazily fetched, inserted, updated, deleted,
   queries, flushes, connections, second-level cache hits, misses, and puts),
 - the **content of the Hibernate Session** (persistence context) at the end of every transaction, including
@@ -50,7 +52,8 @@ bundles no Hibernate jar. Here's how the monitor and the rest of the setup fit i
   database, the JTA tests on Narayana and HSQLDB, the webapp tests on HSQLDB): transaction start/end detection and
   origin, SQL linked by
   `txId`, MDC restored after commit, rollback, nested Sessions, and Sessions closed with an active transaction,
-  persistence context dumps on commit and rollback, N+1 detection, the database transaction id, slow-transaction
+  persistence context dumps on commit and rollback, N+1 detection, the database transaction id, the update counts,
+  the lock inspection with a blocked session (also on Db2 12.1, with `-Dmonitor.database=db2`), slow-transaction
   warnings, Dropwizard timers, histograms, gauges, and JMX MBeans, the Hypersistence Optimizer events, JTA
   transactions (Sessions joining, rolling back, rollback-only, and auto-closing with standalone Narayana and an XA
   HSQLDB DataSource), and the command workflows with resource-local transactions, bootstrapped from the real
@@ -76,7 +79,8 @@ docker/    Infinispan server configuration (docker-compose.yml starts PostgreSQL
 | Component | Hibernate hook | What it does |
 |---|---|---|
 | [`HibernateMonitor`](monitor/src/main/java/com/vladmihalcea/jboss/hibernate/monitor/HibernateMonitor.java) | `Service` registered by a `ServiceContributor` (Java `ServiceLoader`) | Owns the Dropwizard `MetricRegistry`, starts the reporters when the registry is built, and stops them when the `SessionFactory` is closed. |
-| [`MonitoringConnectionProvider`](monitor/src/main/java/com/vladmihalcea/jboss/hibernate/monitor/connection/MonitoringConnectionProvider.java) | `hibernate.connection.provider_class` | Custom `ConnectionProvider`: takes the DataSource the JPA subsystem passes (or looks up a JNDI name) and decorates it with datasource-proxy, which logs every SQL statement with its bind parameters plus the JDBC `setAutoCommit`/`setReadOnly`/`commit`/`rollback` calls, and times the connection acquisition and lease. |
+| [`MonitoringConnectionProvider`](monitor/src/main/java/com/vladmihalcea/jboss/hibernate/monitor/connection/MonitoringConnectionProvider.java) | `hibernate.connection.provider_class` | Custom `ConnectionProvider`: takes the DataSource the JPA subsystem passes (or looks up a JNDI name) and decorates it with datasource-proxy, which logs every SQL statement with its bind parameters and JDBC update count, plus the JDBC `setAutoCommit`/`setReadOnly`/`commit`/`rollback` calls, and times the connection acquisition and lease. |
+| [`LockMonitor`](monitor/src/main/java/com/vladmihalcea/jboss/hibernate/monitor/lock/LockMonitor.java) | datasource-proxy listener + `TransactionObserver.beforeCompletion` | With `hibernate.monitor.locks.inspect`, queries the lock tables on the connection of the transaction after every statement, and logs the locks the statement acquired, the sessions waiting for the locks of the transaction, and a lock report at the end of the transaction. See [Lock inspection](#lock-inspection). |
 | [`MonitoringTransactionCoordinatorBuilder`](monitor/src/main/java/com/vladmihalcea/jboss/hibernate/monitor/transaction/MonitoringTransactionCoordinatorBuilder.java) | `hibernate.transaction.coordinator_class` | Builds the JDBC or the JTA transaction coordinator (`hibernate.monitor.transaction.coordinator`). Hibernate builds it in the Session constructor and passes the Session as an argument, so it attaches a `SessionMonitor` to every Session. |
 | [`MonitoringJtaTransactionCoordinator`](monitor/src/main/java/com/vladmihalcea/jboss/hibernate/monitor/transaction/MonitoringJtaTransactionCoordinator.java) | `JtaTransactionCoordinatorImpl` subclass | Hibernate's JTA coordinator never calls `TransactionObserver.afterBegin`, since the transaction starts outside Hibernate, so this subclass detects when the Session joins a JTA transaction (`pulse()`, `explicitJoin()`). |
 | [`SessionMonitor`](monitor/src/main/java/com/vladmihalcea/jboss/hibernate/monitor/transaction/SessionMonitor.java) | `TransactionObserver` + `BaseSessionEventListener` + `Synchronization` | Starts a `TransactionContext` (TSID `txId` + MDC) when the transaction begins or is joined (logging the JTA transaction id), prints the persistence context after the commit or rollback (but before Hibernate clears it), logs the transaction summary, and restores the MDC. Optionally resolves the database transaction id. |
@@ -210,7 +214,9 @@ Requires Maven, Java 8 and Java 17 entries in `~/.m2/toolchains.xml` (the public
 Java 8 JDK for the server. The monitor tests use the local PostgreSQL `high_performance_java_persistence` database
 (`localhost:5432`, `postgres`/`admin`, the one the Hypersistence Optimizer test cases use), while the JTA tests (with a
 standalone Narayana) and the webapp unit tests use HSQLDB in-memory databases, so none of them needs JBoss or Docker.
-Run the scripts from this folder:
+With `-Dmonitor.database=db2`, the monitor tests use the Db2 Community Edition of `docker-compose.yml` instead of
+PostgreSQL (e.g., `mvn -pl monitor test -Dtest=LockMonitorTest -Dmonitor.database=db2`). Run the scripts from this
+folder:
 
 ```bash
 build.bat                 # mvn clean install: unit tests, forum.war, CLI scripts, PostgreSQL driver
@@ -232,9 +238,13 @@ mvn -pl hypersistence-optimizer-jboss-eap7-hibernate5-example,hypersistence-opti
 ### Docker services
 
 ```bash
-docker compose up -d --wait     # the Infinispan cluster on 11222 and 11322
-docker compose down -v          # stop it and drop the data
+docker compose up -d --wait               # the Infinispan cluster on 11222 and 11322
+docker compose down -v                    # stop it and drop the data
+docker compose --profile db2 up -d db2    # Db2 Community Edition on 50000 (APPDB, db2inst1/admin), for the monitor tests
 ```
+
+The first start of the Db2 container creates the instance and the `APPDB` database, which takes a few minutes, until
+`docker logs hypersistence-optimizer-jboss-db2` shows `Setup has completed`.
 
 - The forum database runs on the local PostgreSQL server (`localhost:5432`, `postgres`/`admin`), whose
   `max_prepared_transactions` must be greater than `0`, since the XA DataSource needs it for the two-phase commit
@@ -393,10 +403,112 @@ JBoss `JtaPlatform`. Outside a container, `hibernate.connection.datasource` can 
 | `hibernate.monitor.transaction.origin_frames` | `2` | Application stack frames logged as the transaction origin, e.g., `ForumService.findPost(...) <- ForumServlet.doGet(...)`. Hibernate, Optimizer, JDK, and JBoss (EJB interceptors, Undertow, Narayana, Artemis) frames are skipped |
 | `hibernate.monitor.transaction.origin_excluded_packages` | none | Comma-separated class name prefixes of application infrastructure the origin skips as well. The forum excludes its command framework classes, so the origin shows the command, e.g., `FetchPostStep.execute(...) <- WorkflowService.moderatePost(...)` |
 | `hibernate.monitor.connection.lease_time_threshold_millis` | none | Longer connection leases are logged with WARN |
-| `hibernate.monitor.sql.log` | `true` | Log the SQL statements (DEBUG, `com.vladmihalcea.jboss.hibernate.monitor.SQL`) |
+| `hibernate.monitor.sql.log` | `true` | Log the SQL statements (DEBUG, `com.vladmihalcea.jboss.hibernate.monitor.SQL`), with the JDBC update count of the DML statements (`UpdateCount:1`, or `UpdateCount:[1, 1, 1]` for a batch) |
 | `hibernate.monitor.persistence_context.log` | `true` | Log the persistence context at the end of every transaction |
 | `hibernate.monitor.persistence_context.max_entries` | `100` | Maximum entities/collections printed per transaction |
 | `hibernate.monitor.db_transaction_id.resolve` | `false` | Add the database transaction id to the `dbTxId` MDC entry. It costs one query after each statement until the database assigns the id (PostgreSQL, MySQL/MariaDB, Oracle, SQL Server, HSQLDB) |
+| `hibernate.monitor.locks.inspect` | `false` | Inspect the locks of the transaction after every statement, and report the locks each statement acquired, the blocked sessions, and the locks held at the end of the transaction. It costs one roundtrip after each statement (PostgreSQL 9.6+, Db2 for Linux, UNIX, and Windows, Db2 for z/OS). See [Lock inspection](#lock-inspection) |
+| `hibernate.monitor.locks.inspected_statements` | `all` | `all`, or `modifying`: only the statements that report an update count and the `SELECT ... FOR UPDATE` queries |
+| `hibernate.monitor.locks.databases` | none | Db2 for z/OS only, and required there: the databases whose locks are inspected, e.g., `FORUMDB` or `FORUM*` (the `BLOCKING_THREADS` argument) |
+
+## Lock inspection
+
+With `hibernate.monitor.locks.inspect=true`, the monitor queries the lock tables of the database after every
+successful statement of a transaction. It runs the queries on the connection of the transaction, so it sees the
+transaction from the inside, and it never acquires a connection on its own. The queries bypass datasource-proxy, so
+they're neither logged nor counted as application statements. The
+[`LockMonitor`](monitor/src/main/java/com/vladmihalcea/jboss/hibernate/monitor/lock/LockMonitor.java) logger writes:
+
+- `DEBUG`: the locks a statement acquired, which are the difference between the inspection after it and the previous
+  one,
+- `WARN`: every session that starts waiting for a lock of the transaction, once, when it's first seen,
+- `INFO`, or `WARN` if the transaction blocked other sessions: the lock report at the end of the transaction, with the
+  locks it held, and every session it blocked, with the longest wait time observed. The transaction summary adds
+  `blockedSessions=N`.
+
+Before a resource-local transaction commits, the monitor inspects the locks once more, since a session could have
+started waiting after the last statement, e.g., while the application was calling a remote service. A JTA
+transaction has released its connection after every statement (the JTA connection release mode), so its last
+inspection is the one that follows its last statement, which is usually the flush at commit time.
+
+Here's what `LockMonitorTest` logs on PostgreSQL when a transaction updates a `post` row, and another one tries to
+update the same row before the first one commits:
+
+```
+DEBUG [txId=0SDV9HYRQ484N] SQL - Time:0, Success:True, UpdateCount:[1], Type:Prepared, Batch:True, ... Query:["update post set title=?, version=? where id=? and version=?"], Params:[(High-Performance Java Persistence, 2nd edition,1,1,0)]
+DEBUG [txId=0SDV9HYRQ484N] LockMonitor - Statement [update post set title=?, version=? where id=? and version=?] acquired the locks [RowExclusiveLock on table post, ExclusiveLock on transaction 588537348]
+WARN  [txId=0SDV9HYRQ484N] LockMonitor - Transaction [0SDV9HYRQ484N] blocks pid 55380 (application=PostgreSQL JDBC Driver, user=postgres) has been waiting for 40 ms for ShareLock on row post (0,1) of transaction 588537348: update post set title=$1 where id=$2
+WARN  [txId=0SDV9HYRQ484N] LockMonitor - Transaction [0SDV9HYRQ484N] held the locks [AccessShareLock on table post, RowExclusiveLock on table post, ExclusiveLock on transaction 588537348] and blocked 1 session: [pid 55380 (application=PostgreSQL JDBC Driver, user=postgres) has been waiting for 46 ms for ShareLock on row post (0,1) of transaction 588537348: update post set title=$1 where id=$2]
+INFO  [txId=0SDV9HYRQ484N] SessionMonitor - Transaction [0SDV9HYRQ484N] committed after 301 ms: sql=[statements=3, roundtrips=3, time=4 ms, updatedRows=1], ..., blockedSessions=1
+```
+
+And on Db2:
+
+```
+DEBUG [txId=0SDVA52R5643Y] LockMonitor - Statement [update post set title=?, version=? where id=? and version=?] acquired the locks [X on 1 row of DB2INST1.POST, IX on table DB2INST1.POST]
+WARN  [txId=0SDVA52R5643Y] LockMonitor - Transaction [0SDVA52R5643Y] blocks application handle 978 (application=db2jcc_application, user=DB2INST1) has been waiting for 27 ms for X on row DB2INST1.POST, held in X: update post set title=? where id=?
+WARN  [txId=0SDVA52R5643Y] LockMonitor - Transaction [0SDVA52R5643Y] held the locks [X on 1 row of DB2INST1.POST, IX on table DB2INST1.POST] and blocked 1 session: [application handle 978 (application=db2jcc_application, user=DB2INST1) has been waiting for 40 ms for X on row DB2INST1.POST, held in X: update post set title=? where id=?]
+```
+
+How each database is inspected:
+
+| | PostgreSQL 9.6+ | Db2 for Linux, UNIX, and Windows |
+|---|---|---|
+| Held locks | `pg_locks` of `pg_backend_pid()`, without the virtual transaction id, index, sequence, and system catalog locks | `MON_GET_LOCKS` of `MON_GET_APPLICATION_HANDLE()`, without the package (`PLAN`) and variation locks, and without the `SYSIBM` catalog locks |
+| Row locks | Not listed: PostgreSQL stores them in the rows, so the update count tells how many rows a statement locked, and a waiting session shows up as waiting for the transaction id, with the row (`ctid`) it wants | Counted per table and mode, e.g., `X on 3 rows of APP.POST` |
+| Blocked sessions | The sessions whose `pg_blocking_pids` include the transaction, and the ones queued behind them (`behind pid ...`), with `pg_stat_activity` | `SYSIBMADM.MON_LOCKWAITS`, with the wait start time of `MON_GET_APPL_LOCKWAIT` |
+| Wait time | `pg_locks.waitstart` (PostgreSQL 14+), or the start of the blocked statement | Milliseconds since the lock wait started |
+| If an inspection fails | A failed statement aborts a PostgreSQL transaction, so the queries run in a savepoint, which is rolled back on failure | A failed statement doesn't abort a Db2 transaction, and the queries run with the `UR` isolation level, so they don't lock the catalog rows they read |
+
+If an inspection fails, the monitor logs a `WARN` and stops inspecting the locks of that transaction, which goes on
+unaffected. The inspection queries take some locks of their own, which last until the end of the transaction, but
+they're left out of the report: `AccessShareLock` on `pg_locks`, `pg_class`, and `pg_stat_activity` on
+PostgreSQL, and an `IS` lock on `SYSIBM.SYSTABLES` on Db2, which only an exclusive lock on these catalog tables would
+conflict with.
+
+With `hibernate.monitor.locks.inspected_statements=modifying`, only the statements that report an update count
+(INSERT, UPDATE, DELETE) and the `SELECT ... FOR UPDATE` queries are followed by an inspection, which is what an
+expensive inspection, like the Db2 for z/OS one, calls for.
+
+### Db2 for z/OS (prototype, not verified on a z/OS server yet)
+
+Db2 for z/OS keeps its locks in the IRLM, and has none of the `MON_GET_*` functions of Db2 for Linux, UNIX, and
+Windows. What it offers:
+
+| Need | Db2 for z/OS interface | Used by the monitor |
+|---|---|---|
+| Locks the transaction holds | The [`SYSIBMADM.BLOCKING_THREADS`](https://www.ibm.com/docs/en/SSEPEK_13.0.0/sqlref/src/tpc/db2z_bif_blockingthreads.html) table function (Db2 12 function level 100 with its APAR, Db2 13), which returns the locks and claims the threads hold on the given databases, including the row (`SUBTYPE` `18`, with the RID) and page (`00`) locks, with the LUWID, CORRID, CONNID, and user of the thread. It's the SQL form of the `-DISPLAY BLOCKERS` command, and it reports the authorization errors as rows of type `E` | Yes, `Db2zOSLockInspector` |
+| Which thread is the transaction | The LUWID that Db2 derives from the DRDA correlation token of the connection (`DB2Connection.getDB2Correlator()`, e.g., `172.17.0.1.36726.261203135328` becomes `AC110001.OF76.261203135328`: IP address and port in hexadecimal, with a leading digit changed to a letter, 0 to G, 9 to P) | Yes, read by reflection through the pool wrapper, without a roundtrip |
+| Sessions waiting for the locks | No SQL interface: the IFCID 150 lock records are read through the Instrumentation Facility Interface by the monitoring products (OMEGAMON, MainView, SYSVIEW). `-DISPLAY DATABASE ... LOCKS` shows the waiters of table space, table, and partition locks only | No |
+| Who blocked whom, after the fact | The `DSNT376I` (timeout) and `DSNT375I` (deadlock) messages name the waiter and one holder, and their `THREAD-INFO` ends with the correlation token, `<ip.port.unique-id>` | The lock report logs the correlation token of the transaction, so these messages can be matched with its `txId` |
+
+To enable it, list the databases of the application, since `BLOCKING_THREADS('*')` scans the whole IRLM:
+
+```xml
+<property name="hibernate.monitor.locks.inspect" value="true"/>
+<property name="hibernate.monitor.locks.inspected_statements" value="modifying"/>
+<property name="hibernate.monitor.locks.databases" value="FORUMDB"/>
+```
+
+Prerequisites, to check with the DBA:
+
+- `BLOCKING_THREADS` is available (Db2 12 with the APAR that added it to function level 100, or Db2 13),
+- the authorization ID of the application has `DISPLAYDB` (or `DISPLAY`, `DBMAINT`, `DBCTRL`, `DBADM`, `SYSOPR`,
+  `SYSCTRL`, `SYSADM`) on the listed databases,
+- APAR [PH25904](https://www.ibm.com/support/pages/apar/PH25904) (PTF UI71814) is applied, since, according to
+  [this article](https://www.linkedin.com/pulse/db2-zos-long-running-transactions-revisited-thomas-baumann), cancelling
+  a running `BLOCKING_THREADS` call without it can terminate the Db2 subsystem,
+- the IRLM CPU cost of a `BLOCKING_THREADS` call on the application databases is acceptable at the rate of the
+  modifying statements.
+
+`Db2zOSLockProbeTest` checks all of the above against a Db2 for z/OS server, e.g., through an SSH tunnel, without
+changing any data, and writes its findings to `monitor/target/db2zos-probe-<time>.txt`:
+
+```bash
+mvn -pl monitor test -Dtest=Db2zOSLockProbeTest -Ddb2zos.url=jdbc:db2://localhost:4460/LOCATION \
+    -Ddb2zos.user=USER -Ddb2zos.password=PASSWORD -Ddb2zos.database=DBNAME -Ddb2zos.createTable=true \
+    -Ddb2zos.commands=true
+```
 
 ## Metrics
 

@@ -38,6 +38,9 @@ public final class MonitorConfiguration {
     private final boolean logPersistenceContext;
     private final int persistenceContextMaxEntries;
     private final boolean resolveDatabaseTransactionId;
+    private final boolean inspectLocks;
+    private final boolean inspectModifyingStatementLocksOnly;
+    private final String lockDatabases;
 
     private MonitorConfiguration(Map<?, ?> settings) {
         this.uniqueName = string(settings, MonitorSettings.UNIQUE_NAME, DEFAULT_UNIQUE_NAME);
@@ -52,6 +55,16 @@ public final class MonitorConfiguration {
         this.logPersistenceContext = bool(settings, MonitorSettings.PERSISTENCE_CONTEXT_LOG, true);
         this.persistenceContextMaxEntries = (int) number(settings, MonitorSettings.PERSISTENCE_CONTEXT_MAX_ENTRIES, DEFAULT_PERSISTENCE_CONTEXT_MAX_ENTRIES);
         this.resolveDatabaseTransactionId = bool(settings, MonitorSettings.DB_TRANSACTION_ID_RESOLVE, false);
+        this.inspectLocks = bool(settings, MonitorSettings.LOCKS_INSPECT, false);
+        String inspectedStatements = string(settings, MonitorSettings.LOCKS_INSPECTED_STATEMENTS, "all");
+        if (!"all".equalsIgnoreCase(inspectedStatements) && !"modifying".equalsIgnoreCase(inspectedStatements)) {
+            throw new HibernateException(
+                "The [" + MonitorSettings.LOCKS_INSPECTED_STATEMENTS + "] setting must be [all] or [modifying], " +
+                "but it was [" + inspectedStatements + "]"
+            );
+        }
+        this.inspectModifyingStatementLocksOnly = "modifying".equalsIgnoreCase(inspectedStatements);
+        this.lockDatabases = string(settings, MonitorSettings.LOCKS_DATABASES, null);
     }
 
     /**
@@ -112,6 +125,18 @@ public final class MonitorConfiguration {
         return resolveDatabaseTransactionId;
     }
 
+    public boolean isInspectLocks() {
+        return inspectLocks;
+    }
+
+    public boolean isInspectModifyingStatementLocksOnly() {
+        return inspectModifyingStatementLocksOnly;
+    }
+
+    public String getLockDatabases() {
+        return lockDatabases;
+    }
+
     @Override
     public String toString() {
         return "MonitorConfiguration{" +
@@ -127,6 +152,9 @@ public final class MonitorConfiguration {
                ", logPersistenceContext=" + logPersistenceContext +
                ", persistenceContextMaxEntries=" + persistenceContextMaxEntries +
                ", resolveDatabaseTransactionId=" + resolveDatabaseTransactionId +
+               ", inspectLocks=" + inspectLocks +
+               ", inspectedStatements=" + (inspectModifyingStatementLocksOnly ? "modifying" : "all") +
+               ", lockDatabases=" + lockDatabases +
                '}';
     }
 

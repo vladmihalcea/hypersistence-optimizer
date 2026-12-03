@@ -9,6 +9,7 @@ import com.vladmihalcea.jboss.hibernate.monitor.transaction.TransactionContext;
 import io.hypersistence.optimizer.HypersistenceOptimizer;
 import io.hypersistence.optimizer.core.config.JpaConfig;
 import io.hypersistence.optimizer.core.event.Event;
+import org.hibernate.Session;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -104,6 +105,9 @@ public class HypersistenceOptimizerTest extends AbstractMonitorTest {
         logs.clear();
 
         doInJPA(entityManager -> {
+            Session session = entityManager.unwrap(Session.class);
+            session.setDefaultReadOnly(true);
+            session.setHibernateFlushMode(org.hibernate.FlushMode.MANUAL);
             List<PostComment> comments = entityManager.createQuery("""
                     select pc
                     from PostComment pc

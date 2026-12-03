@@ -90,6 +90,13 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- The Db2 Community Edition of docker-compose.yml, used by the monitor tests with -Dmonitor.database=db2 -->
+        <dependency>
+            <groupId>com.ibm.db2</groupId>
+            <artifactId>jcc</artifactId>
+            <scope>test</scope>
+        </dependency>
+
         <!-- The XA DataSource of the JtaMonitorTest, enlisted by the standalone Narayana -->
         <dependency>
             <groupId>org.hsqldb</groupId>

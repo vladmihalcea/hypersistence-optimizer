@@ -86,6 +86,7 @@
             <property name="hibernate.monitor.persistence_context.log" value="true"/>
             <property name="hibernate.monitor.persistence_context.max_entries" value="50"/>
             <property name="hibernate.monitor.db_transaction_id.resolve" value="true"/>
+            <property name="hibernate.monitor.locks.inspect" value="true"/>
         </properties>
     </persistence-unit>
 
@@ -147,6 +148,7 @@
             <property name="hibernate.monitor.persistence_context.log" value="true"/>
             <property name="hibernate.monitor.persistence_context.max_entries" value="50"/>
             <property name="hibernate.monitor.db_transaction_id.resolve" value="true"/>
+            <property name="hibernate.monitor.locks.inspect" value="true"/>
         </properties>
     </persistence-unit>
 

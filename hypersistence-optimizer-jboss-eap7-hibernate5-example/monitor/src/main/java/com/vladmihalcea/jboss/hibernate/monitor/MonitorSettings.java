@@ -103,4 +103,30 @@ public interface MonitorSettings {
      * Default: {@code false}
      */
     String DB_TRANSACTION_ID_RESOLVE = PREFIX + "db_transaction_id.resolve";
+
+    /**
+     * Whether the locks of the current transaction, and the sessions waiting for them, are inspected after every
+     * statement and before a resource-local commit, and reported at the end of the transaction
+     * ({@code com.vladmihalcea.jboss.hibernate.monitor.lock.LockMonitor} logger). It costs an extra roundtrip after
+     * every statement, on the connection of the transaction, so it's off by default. It supports PostgreSQL 9.6 or
+     * newer, Db2 for Linux, UNIX, and Windows, and, with {@link #LOCKS_DATABASES}, Db2 for z/OS.
+     * Default: {@code false}
+     */
+    String LOCKS_INSPECT = PREFIX + "locks.inspect";
+
+    /**
+     * Which statements are followed by a lock inspection: {@code all}, or {@code modifying} (the statements that
+     * report an update count, like INSERT, UPDATE, and DELETE, and the {@code SELECT ... FOR UPDATE} queries).
+     * The locks are inspected before a resource-local commit in both cases.
+     * Default: {@code all}
+     */
+    String LOCKS_INSPECTED_STATEMENTS = PREFIX + "locks.inspected_statements";
+
+    /**
+     * The comma-separated databases whose locks are inspected on Db2 for z/OS (the argument of the
+     * {@code SYSIBMADM.BLOCKING_THREADS} table function, which accepts patterns like {@code FORUM*}), which Db2 for
+     * z/OS requires, since scanning all the databases scans the whole IRLM.
+     * Default: none
+     */
+    String LOCKS_DATABASES = PREFIX + "locks.databases";
 }

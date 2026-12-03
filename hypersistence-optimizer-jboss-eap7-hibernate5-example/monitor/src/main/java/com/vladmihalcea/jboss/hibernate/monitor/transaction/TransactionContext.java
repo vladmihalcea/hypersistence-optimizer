@@ -1,5 +1,6 @@
 package com.vladmihalcea.jboss.hibernate.monitor.transaction;
 
+import com.vladmihalcea.jboss.hibernate.monitor.lock.TransactionLocks;
 import io.hypersistence.tsid.TSID;
 import org.slf4j.MDC;
 
@@ -60,6 +61,11 @@ public final class TransactionContext {
     private int roundtripCount;
     private int failedStatementCount;
     private long statementMillis;
+    private int updateStatementCount;
+    private long updatedRowCount;
+
+    /* The locks inspected after the statements, if enabled */
+    private TransactionLocks locks;
 
     /* Hibernate Statistics */
     private int connectionCount;
@@ -313,6 +319,40 @@ public final class TransactionContext {
         }
     }
 
+    /**
+     * A DML statement (or batch) reported its JDBC update count.
+     *
+     * @param rowCount the number of rows the statement inserted, updated, or deleted
+     */
+    public void rowsUpdated(long rowCount) {
+        updateStatementCount++;
+        updatedRowCount += rowCount;
+    }
+
+    public long getUpdatedRowCount() {
+        return updatedRowCount;
+    }
+
+    /**
+     * @param owner a SessionFactory monitor
+     * @return whether the transaction runs on the SessionFactory of the given monitor
+     */
+    public boolean isOwnedBy(Object owner) {
+        return this.owner == owner;
+    }
+
+    /**
+     * Get the lock inspections of this transaction, creating them on the first call.
+     *
+     * @return the transaction locks
+     */
+    public TransactionLocks getLocks() {
+        if (locks == null) {
+            locks = new TransactionLocks();
+        }
+        return locks;
+    }
+
     public void connectionAcquired() {
         connectionCount++;
     }
@@ -430,6 +470,9 @@ public final class TransactionContext {
             .append("sql=[statements=").append(statementCount)
             .append(", roundtrips=").append(roundtripCount)
             .append(", time=").append(statementMillis).append(" ms");
+        if (updateStatementCount > 0) {
+            summary.append(", updatedRows=").append(updatedRowCount);
+        }
         if (failedStatementCount > 0) {
             summary.append(", failed=").append(failedStatementCount);
         }
@@ -467,6 +510,9 @@ public final class TransactionContext {
         }
         if (databaseTransactionId != null) {
             summary.append(", dbTxId=").append(databaseTransactionId);
+        }
+        if (locks != null && !locks.getBlockedSessions().isEmpty()) {
+            summary.append(", blockedSessions=").append(locks.getBlockedSessions().size());
         }
         return summary.toString();
     }

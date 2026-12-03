@@ -2,6 +2,7 @@ package com.vladmihalcea.jboss.hibernate.monitor.transaction;
 
 import com.vladmihalcea.jboss.hibernate.monitor.HibernateMonitor;
 import com.vladmihalcea.jboss.hibernate.monitor.MonitorConfiguration;
+import com.vladmihalcea.jboss.hibernate.monitor.lock.LockMonitor;
 import com.vladmihalcea.jboss.hibernate.monitor.session.PersistenceContextPrinter;
 import net.ttddyy.dsproxy.proxy.ProxyJdbcObject;
 import org.hibernate.FlushMode;
@@ -48,6 +49,9 @@ import java.util.stream.Collectors;
  * <p>
  * As a {@link SessionEventListener}, it measures the flushes, resolves the database transaction id after the
  * statements are executed (if enabled), and detects Sessions closed while their transaction is still running.
+ * <p>
+ * If the locks are inspected, it inspects them once more before a resource-local commit, and logs the lock report
+ * of the {@link LockMonitor} right before the transaction summary.
  *
  * @author Vlad Mihalcea
  */
@@ -146,6 +150,18 @@ public class SessionMonitor extends BaseSessionEventListener
         if (context != null && configuration.isResolveDatabaseTransactionId() && !context.hasDatabaseTransactionId()) {
             resolveDatabaseTransactionId();
         }
+        LockMonitor lockMonitor = monitor.getLockMonitor();
+        if (context != null && lockMonitor != null) {
+            // Hibernate marks the transaction for rollback if a TransactionObserver throws an exception
+            try {
+                Connection connection = physicalConnection();
+                if (connection != null) {
+                    lockMonitor.beforeCompletion(context, connection);
+                }
+            } catch (RuntimeException e) {
+                LOGGER.warn("Could not inspect the locks of transaction [{}] before its completion", context.getId(), e);
+            }
+        }
     }
 
     @Override
@@ -167,6 +183,7 @@ public class SessionMonitor extends BaseSessionEventListener
                 completedContext.complete(successful);
             }
             monitor.transactionCompleted(completedContext);
+            reportLocks(completedContext);
             long durationMillis = completedContext.getDurationMillis();
             long thresholdMillis = configuration.getTransactionTimeThresholdMillis();
             String outcome = completedContext.getCommitted() ? "committed" : "rolled back";
@@ -193,6 +210,20 @@ public class SessionMonitor extends BaseSessionEventListener
             lastContext = completedContext;
             if (sessionClosed) {
                 TransactionContext.sessionClosed(completedContext);
+            }
+        }
+    }
+
+    /**
+     * Log the locks the transaction held and the sessions it blocked, if the locks were inspected.
+     */
+    private void reportLocks(TransactionContext completedContext) {
+        LockMonitor lockMonitor = monitor.getLockMonitor();
+        if (lockMonitor != null) {
+            try {
+                lockMonitor.transactionCompleted(completedContext);
+            } catch (RuntimeException e) {
+                LOGGER.warn("Could not report the locks of transaction [{}]", completedContext.getId(), e);
             }
         }
     }
@@ -371,17 +402,13 @@ public class SessionMonitor extends BaseSessionEventListener
      * case, the id was already resolved after the statement execution.
      */
     private void resolveDatabaseTransactionId() {
-        LogicalConnectionImplementor logicalConnection = session.getJdbcCoordinator().getLogicalConnection();
-        if (!logicalConnection.isPhysicallyConnected()) {
+        Connection connection = physicalConnection();
+        if (connection == null) {
             return;
         }
         String query = databaseTransactionIdQuery();
         if (query == null) {
             return;
-        }
-        Connection connection = logicalConnection.getPhysicalConnection();
-        if (connection instanceof ProxyJdbcObject) {
-            connection = (Connection) ((ProxyJdbcObject) connection).getTarget();
         }
         try (Statement statement = connection.createStatement();
              ResultSet resultSet = statement.executeQuery(query)) {
@@ -400,6 +427,25 @@ public class SessionMonitor extends BaseSessionEventListener
             LOGGER.warn("Could not resolve the database transaction id, so its resolution is disabled for this Session", e);
             databaseTransactionIdQuery = null;
         }
+    }
+
+    /**
+     * Get the connection the Session holds, without the datasource-proxy wrapper, so the monitor queries are
+     * neither logged nor counted as application statements.
+     *
+     * @return the connection of the Session, or {@code null} if the Session holds none, since the monitor never
+     * acquires a connection on its own
+     */
+    private Connection physicalConnection() {
+        LogicalConnectionImplementor logicalConnection = session.getJdbcCoordinator().getLogicalConnection();
+        if (!logicalConnection.isPhysicallyConnected()) {
+            return null;
+        }
+        Connection connection = logicalConnection.getPhysicalConnection();
+        if (connection instanceof ProxyJdbcObject) {
+            connection = (Connection) ((ProxyJdbcObject) connection).getTarget();
+        }
+        return connection;
     }
 
     private String databaseTransactionIdQuery() {

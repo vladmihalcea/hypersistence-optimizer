@@ -15,6 +15,7 @@ import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
 import org.hibernate.cfg.AvailableSettings;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.stat.internal.StatisticsInitiator;
+import com.ibm.db2.jcc.DB2SimpleDataSource;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +25,7 @@ import org.slf4j.LoggerFactory;
 import javax.persistence.EntityManager;
 import javax.persistence.EntityManagerFactory;
 import javax.persistence.EntityTransaction;
+import javax.sql.DataSource;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -35,6 +37,9 @@ import java.util.function.Function;
  * JBoss application, except that the DataSource is the local PostgreSQL {@code high_performance_java_persistence}
  * database (the one the Hypersistence Optimizer test cases use) instead of the container one.
  * <p>
+ * With {@code -Dmonitor.database=db2}, the DataSource is the {@code APPDB} database of the Db2 Community Edition
+ * container of {@code docker-compose.yml} ({@code localhost:50000}, {@code db2inst1}/{@code admin}).
+ * <p>
  * The tests use the JPA {@link EntityManager}, like the JBoss application, whose EJBs get it injected by the
  * container ({@code @PersistenceContext}), and unwrap the Hibernate {@code Session} only when they need its API. In
  * Hibernate 5.3, the {@code SessionFactory} is the {@link EntityManagerFactory}.
@@ -43,7 +48,55 @@ import java.util.function.Function;
  */
 public abstract class AbstractMonitorTest {
 
+    /**
+     * The database of the tests, selected by the {@code monitor.database} system property.
+     */
+    public enum Database {
+        POSTGRESQL("org.hibernate.dialect.PostgreSQL95Dialect") {
+            @Override
+            public DataSource dataSource() {
+                PGSimpleDataSource dataSource = new PGSimpleDataSource();
+                dataSource.setDatabaseName("high_performance_java_persistence");
+                dataSource.setServerName("localhost");
+                dataSource.setUser("postgres");
+                dataSource.setPassword("admin");
+                return dataSource;
+            }
+        },
+        DB2("org.hibernate.dialect.DB297Dialect") {
+            @Override
+            public DataSource dataSource() {
+                DB2SimpleDataSource dataSource = new DB2SimpleDataSource();
+                dataSource.setServerName("localhost");
+                dataSource.setPortNumber(50000);
+                dataSource.setDatabaseName("APPDB");
+                dataSource.setDriverType(4);
+                dataSource.setUser("db2inst1");
+                dataSource.setPassword("admin");
+                return dataSource;
+            }
+        };
+
+        private final String dialect;
+
+        Database(String dialect) {
+            this.dialect = dialect;
+        }
+
+        public abstract DataSource dataSource();
+
+        public String getDialect() {
+            return dialect;
+        }
+
+        public static Database current() {
+            return valueOf(System.getProperty("monitor.database", "postgresql").trim().toUpperCase());
+        }
+    }
+
     protected Logger LOGGER = LoggerFactory.getLogger(getClass());
+
+    protected final Database database = Database.current();
 
     protected EntityManagerFactory entityManagerFactory;
 
@@ -51,16 +104,10 @@ public abstract class AbstractMonitorTest {
 
     @BeforeEach
     public void init() {
-        PGSimpleDataSource dataSource = new PGSimpleDataSource();
-        dataSource.setDatabaseName("high_performance_java_persistence");
-        dataSource.setServerName("localhost");
-        dataSource.setUser("postgres");
-        dataSource.setPassword("admin");
-
         Map<String, Object> settings = new HashMap<>();
         settings.put(AvailableSettings.CONNECTION_PROVIDER, MonitoringConnectionProvider.class.getName());
-        settings.put(AvailableSettings.DATASOURCE, dataSource);
-        settings.put(AvailableSettings.DIALECT, "org.hibernate.dialect.PostgreSQL95Dialect");
+        settings.put(AvailableSettings.DATASOURCE, database.dataSource());
+        settings.put(AvailableSettings.DIALECT, database.getDialect());
         settings.put(AvailableSettings.TRANSACTION_COORDINATOR_STRATEGY, MonitoringTransactionCoordinatorBuilder.class.getName());
         settings.put(AvailableSettings.GENERATE_STATISTICS, true);
         settings.put(StatisticsInitiator.STATS_BUILDER, TransactionStatisticsFactory.class.getName());
