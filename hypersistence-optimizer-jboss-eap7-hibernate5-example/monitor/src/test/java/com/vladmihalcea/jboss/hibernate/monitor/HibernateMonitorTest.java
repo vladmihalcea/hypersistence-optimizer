@@ -21,6 +21,10 @@ import java.lang.management.ManagementFactory;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -99,17 +103,62 @@ public class HibernateMonitorTest extends AbstractMonitorTest {
         Long postId = createPost("High-Performance Java Persistence", 2);
         logs.clear();
 
+        ExecutorService executorService = Executors.newSingleThreadExecutor();
+        Future future = executorService.submit(() -> {
+            try {
+                doInJPA(entityManager -> {
+                    try {
+                        Post post = entityManager.createQuery("""
+                        select p
+                        from Post p
+                        join fetch p.comments
+                        where p.id = :id
+                        """, Post.class)
+                            .setParameter("id", postId)
+                            .getSingleResult();
+
+                        if(true) {
+                            throw new IllegalArgumentException("Simulated exception to test persistence context printing");
+                        }
+
+                        post.setTitle("High-Performance Java Persistence, 2nd edition");
+                    } catch (IllegalArgumentException e) {
+                        LOGGER.error(e.getMessage());
+                    }
+                });
+            } catch (Exception e) {
+                Thread.currentThread().interrupt();
+            }
+            LOGGER.info("Fetch Post");
+        });
+        try {
+            future.get();
+        } catch (InterruptedException e) {
+            throw new RuntimeException(e);
+        } catch (ExecutionException e) {
+            throw new RuntimeException(e);
+        }
+
         LOGGER.info("Fetch Post");
         doInJPA(entityManager -> {
-            Post post = entityManager.createQuery("""
-                    select p
-                    from Post p
-                    join fetch p.comments
-                    where p.id = :id
-                    """, Post.class)
-                .setParameter("id", postId)
-                .getSingleResult();
-            post.setTitle("High-Performance Java Persistence, 2nd edition");
+            try {
+                Post post = entityManager.createQuery("""
+                        select p
+                        from Post p
+                        join fetch p.comments
+                        where p.id = :id
+                        """, Post.class)
+                    .setParameter("id", postId)
+                    .getSingleResult();
+
+                if(true) {
+                    throw new IllegalArgumentException("Simulated exception to test persistence context printing");
+                }
+
+                post.setTitle("High-Performance Java Persistence, 2nd edition");
+            } catch (IllegalArgumentException e) {
+                LOGGER.error(e.getMessage());
+            }
         });
 
         ILoggingEvent persistenceContextEvent = single(logs.events(SessionMonitor.class, "Persistence context of Session"));

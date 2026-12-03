@@ -3,6 +3,7 @@ package com.vladmihalcea.jboss.hibernate.monitor.connection;
 import com.vladmihalcea.jboss.hibernate.monitor.HibernateMonitor;
 import com.vladmihalcea.jboss.hibernate.monitor.MonitorConfiguration;
 import net.ttddyy.dsproxy.listener.logging.SLF4JLogLevel;
+import net.ttddyy.dsproxy.listener.logging.SLF4JQueryLoggingListener;
 import net.ttddyy.dsproxy.support.ProxyDataSourceBuilder;
 import org.hibernate.HibernateException;
 import org.hibernate.cfg.AvailableSettings;
@@ -28,9 +29,12 @@ import java.util.Map;
  * Connections from a {@link DataSource}, like the JBoss {@code java:jboss/datasources/...} pool, and decorates
  * the DataSource with datasource-proxy, so that:
  * <ul>
- *     <li>every SQL statement is logged (with its bind parameters) on the {@value #SQL_LOGGER} logger, and the
- *     log line carries the {@code txId} MDC entry of the current Hibernate transaction,</li>
+ *     <li>every SQL statement is logged (with its bind parameters and its JDBC update count) on the
+ *     {@value #SQL_LOGGER} logger, and the log line carries the {@code txId} MDC entry of the current Hibernate
+ *     transaction,</li>
  *     <li>every statement execution is timed and counted for the current transaction,</li>
+ *     <li>the locks of the current transaction are inspected after every statement, if
+ *     {@code hibernate.monitor.locks.inspect} is enabled,</li>
  *     <li>the JDBC transaction boundaries ({@code setAutoCommit}, {@code commit}, {@code rollback}) are logged,</li>
  *     <li>the connection acquisition and lease times are recorded, like FlexyPool does.</li>
  * </ul>
@@ -95,13 +99,19 @@ public class MonitoringConnectionProvider
 
         MonitorConfiguration configuration = monitor.getConfiguration();
         ProxyDataSourceBuilder proxyDataSourceBuilder = ProxyDataSourceBuilder
-            .create(configuration.getUniqueName(), targetDataSource)
-            .listener(new MonitoringQueryListener(monitor))
-            .methodListener(new JdbcTransactionMethodListener());
+            .create(configuration.getUniqueName(), targetDataSource);
+        // The listeners run in the order they are added, so the locks of a statement are logged after the statement
         if (configuration.isLogSql()) {
-            proxyDataSourceBuilder.logQueryBySlf4j(SLF4JLogLevel.DEBUG, SQL_LOGGER);
+            SLF4JQueryLoggingListener sqlLoggingListener = new SLF4JQueryLoggingListener();
+            sqlLoggingListener.setLogLevel(SLF4JLogLevel.DEBUG);
+            sqlLoggingListener.setLogger(SQL_LOGGER);
+            sqlLoggingListener.setQueryLogEntryCreator(new MonitoringQueryLogEntryCreator());
+            proxyDataSourceBuilder.listener(sqlLoggingListener);
         }
-        dataSource = proxyDataSourceBuilder.build();
+        dataSource = proxyDataSourceBuilder
+            .listener(new MonitoringQueryListener(monitor))
+            .methodListener(new JdbcTransactionMethodListener())
+            .build();
         available = true;
 
         // A JPA container (e.g., the JBoss JPA subsystem) passes the DataSource instance, not its JNDI name
